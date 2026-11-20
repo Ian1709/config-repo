@@ -14,7 +14,27 @@ El laboratorio fija Spring Boot `3.5.15` y Java 17. Spring Cloud se administra c
 
 El repositorio GitHub se llama `config-repo`. Para crearlo desde GitHub: iniciar sesión, elegir **New repository**, ingresar `config-repo`, decidir si será público o privado y crearlo. Si se parte de este checkout, conectar el remoto `https://github.com/Ian1709/config-repo`, publicar la rama `main` y confirmar que el usuario del proceso Git tiene permiso de escritura. Para un remoto privado, Config Server necesita credenciales de solo lectura configuradas mediante variables/secretos; no guardar tokens ni contraseñas en YAML.
 
-Las configuraciones iniciales solicitadas se conservan en `categoria-service.yml` y `producto-service.yml`. El perfil `default` contiene propiedades comunes, mientras que puerto y datasource se declaran en los archivos `-dev` y `-prod`. Así, `/default` muestra los valores comunes; la ejecución con perfil `dev` combina el común y el archivo `-dev`.
+En la primera fase del laboratorio, antes de crear perfiles, el contenido inicial de `categoria-service.yml` es:
+
+```yaml
+server:
+  port: 8082
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3306/bd_categoria_dev
+    username: root
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+mensaje:
+  texto: Configuración obtenida desde Config Server para Categoría Service
+```
+
+El `producto-service.yml` inicial es equivalente con puerto `8083`, URL `jdbc:mysql://localhost:3306/bd_producto_dev`, usuario `root`, contraseña vacía, `ddl-auto: update`, `show-sql: true` y `mensaje.texto: Configuración obtenida desde Config Server para Producto Service`. En esa primera fase, `/categoria-service/default` debe mostrar `server.port` `8082`, el datasource de categoría y el mensaje; `/producto-service/default` debe mostrar la configuración análoga.
+
+Al pasar a perfiles, esos parámetros específicos de entorno se mueven a `*-dev.yml` y `*-prod.yml`. Por eso, en la estructura final de este repositorio `categoria-service.yml` y `producto-service.yml` contienen propiedades comunes, mientras puerto y datasource se declaran en los archivos por perfil. Así, `/default` muestra los valores comunes; `/dev` aporta puertos `8082`/`8083` y datasource local. Ejecutar las pruebas de la fase inicial antes de reemplazar archivos por la estructura final de perfiles.
 
 En cada proyecto Java de negocio, añadir al `pom.xml` (manteniendo el parent, BOM y dependencias que ya tenga):
 
@@ -35,7 +55,7 @@ spring:
     import: optional:configserver:http://localhost:8888
 ```
 
-Para `producto-service`, cambiar el nombre a `producto-service`. Consultar `http://localhost:8888/categoria-service/default` y `http://localhost:8888/producto-service/default`. La respuesta es JSON con `name`, `profiles`, `version` y `propertySources`; el `version` depende del commit activo, así que no es constante. Verificar respectivamente `server.port: 8082` y `mensaje.texto` de categoría, y las propiedades comunes de producto. La URL/URI de Git que aparece en `propertySources` debe corresponder al remoto real Ian1709.
+Para `producto-service`, cambiar el nombre a `producto-service`. Consultar `http://localhost:8888/categoria-service/default` y `http://localhost:8888/producto-service/default`. La respuesta es JSON con `name`, `profiles`, `version` y `propertySources`; el `version` depende del commit activo, así que no es constante. Durante la fase inicial, verificar `server.port: 8082` y `mensaje.texto` de categoría, y `server.port: 8083` en producto. Después del cambio a perfiles, verificar el mensaje en `/default` y los puertos y datasources en `/dev`. La URL/URI de Git que aparece en `propertySources` debe corresponder al remoto real Ian1709.
 
 ### Actividad 1 cliente y pedido
 
