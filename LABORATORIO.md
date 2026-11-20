@@ -1,0 +1,308 @@
+# Laboratorio Config Server y resiliencia
+
+Esta guía implementa la configuración centralizada y documenta las integraciones de resiliencia pedidas en el laboratorio. Este repositorio es el repositorio Git de configuración; `config-server/` es el módulo ejecutable que permite probarlo. Los proyectos de negocio `categoria-service`, `producto-service`, `cliente-service` y `pedido-service` no forman parte de este checkout, por lo que las clases y cambios de POM indicados abajo se copian a sus respectivos proyectos. Los YAML de esos cuatro servicios sí viven aquí y son servidos por nombre de aplicación y perfil.
+
+## 1. Config Server
+
+El módulo `config-server` usa Maven, Java 17, `com.tecsup:config-server`, configuración YAML y Spring Cloud Config Server. El código completo es `config-server/pom.xml`, `config-server/src/main/java/com/tecsup/ConfigServerApplication.java` y `config-server/src/main/resources/application.yaml`. La clase principal habilita `@EnableConfigServer`; el servidor escucha en `8888` y clona el remoto indicado por `CONFIG_REPO_URI`, que por omisión es `https://github.com/Ian1709/config-repo`.
+
+Para ejecutarlo, tener JDK 17 y Maven instalados, clonar este repositorio e ingresar en `config-server`: `mvn spring-boot:run`. También se puede importar desde el IDE: **File > New > Module from Existing Sources**, elegir la carpeta `config-server` (el laboratorio menciona `gateway-server` por error: esa carpeta no corresponde al servidor de configuración), seleccionar **Import from external model > Maven** y finalizar. Si no se detecta automáticamente, clic derecho en `config-server/pom.xml` > **Add as Maven Project**.
+
+El laboratorio fija Spring Boot `3.5.15` y Java 17. Spring Cloud se administra con el BOM `2025.0.0`. Si el artefacto no estuviera publicado en el repositorio Maven utilizado, seleccionar un parche 3.5.x publicado y compatible con ese BOM; no cambiar Java ni omitir el BOM.
+
+## 2. Repositorio de configuración y carga inicial
+
+El repositorio GitHub se llama `config-repo`. Para crearlo desde GitHub: iniciar sesión, elegir **New repository**, ingresar `config-repo`, decidir si será público o privado y crearlo. Si se parte de este checkout, conectar el remoto `https://github.com/Ian1709/config-repo`, publicar la rama `main` y confirmar que el usuario del proceso Git tiene permiso de escritura. Para un remoto privado, Config Server necesita credenciales de solo lectura configuradas mediante variables/secretos; no guardar tokens ni contraseñas en YAML.
+
+Las configuraciones iniciales solicitadas se conservan en `categoria-service.yml` y `producto-service.yml`. El perfil `default` contiene propiedades comunes, mientras que puerto y datasource se declaran en los archivos `-dev` y `-prod`. Así, `/default` muestra los valores comunes; la ejecución con perfil `dev` combina el común y el archivo `-dev`.
+
+En cada proyecto Java de negocio, añadir al `pom.xml` (manteniendo el parent, BOM y dependencias que ya tenga):
+
+```xml
+<dependency>
+  <groupId>org.springframework.cloud</groupId>
+  <artifactId>spring-cloud-starter-config</artifactId>
+</dependency>
+```
+
+Con Spring Boot 3.5 / Config Data, el archivo local de `categoria-service` debe contener:
+
+```yaml
+spring:
+  application:
+    name: categoria-service
+  config:
+    import: optional:configserver:http://localhost:8888
+```
+
+Para `producto-service`, cambiar el nombre a `producto-service`. Consultar `http://localhost:8888/categoria-service/default` y `http://localhost:8888/producto-service/default`. La respuesta es JSON con `name`, `profiles`, `version` y `propertySources`; el `version` depende del commit activo, así que no es constante. Verificar respectivamente `server.port: 8082` y `mensaje.texto` de categoría, y las propiedades comunes de producto. La URL/URI de Git que aparece en `propertySources` debe corresponder al remoto real Ian1709.
+
+### Actividad 1 cliente y pedido
+
+`cliente-service.yml`, `cliente-service-dev.yml`, `cliente-service-prod.yml`, `pedido-service.yml`, `pedido-service-dev.yml` y `pedido-service-prod.yml` implementan la configuración análoga. Nombres de base de datos: `bd_cliente_dev/prod` y `bd_pedido_dev/prod`. Puertos elegidos por consistencia con los servicios dados: cliente `8081` / `9091`, pedido `8084` / `9094`. El laboratorio no especifica esos cuatro valores, por eso se dejan documentados como decisión de estructura. En sus POM agregar el starter de Config; sus `application.yml` locales deben usar `spring.application.name` igual al nombre de archivo y `spring.config.import: optional:configserver:http://localhost:8888`.
+
+## 3. Perfiles dev, prod y default
+
+Archivos incluidos:
+
+| Servicio | Común/default | Desarrollo | Producción |
+| --- | --- | --- | --- |
+| categoría | `categoria-service.yml` | `categoria-service-dev.yml` | `categoria-service-prod.yml` |
+| producto | `producto-service.yml` | `producto-service-dev.yml` | `producto-service-prod.yml` |
+| cliente | `cliente-service.yml` | `cliente-service-dev.yml` | `cliente-service-prod.yml` |
+| pedido | `pedido-service.yml` | `pedido-service-dev.yml` | `pedido-service-prod.yml` |
+
+En los proyectos de categoría y producto, definir perfil activo localmente. Para categoría:
+
+```yaml
+spring:
+  application:
+    name: categoria-service
+  profiles:
+    active: dev
+  config:
+    import: optional:configserver:http://localhost:8888
+```
+
+Para producto, usar `producto-service`. Cliente y pedido siguen exactamente la misma estructura con su propio nombre. Al desplegar, activar `prod` por variable `SPRING_PROFILES_ACTIVE=prod`, evitando editar el archivo versionado.
+
+Pruebas de laboratorio: iniciar Config Server y abrir `http://localhost:8888/producto-service/default`; confirmar `spring.application.name`, `spring.jpa.hibernate.ddl-auto`, `spring.jpa.show-sql` y `mensaje.texto`. También consultar `/categoria-service/default`. El endpoint `/.../default` solicita expresamente el perfil default, aunque la aplicación cliente active `dev`. Para verificar resolución de desarrollo consultar `http://localhost:8888/producto-service/dev` y categoría `/dev`; para producción, `/prod`. En el paso original “Eliminar los archivos dev y prod de cada ser” es inconsistente con la sección de perfiles: no borrar los archivos versionados. Si se refiere a archivos locales duplicados dentro de los microservicios, eliminarlos para que la fuente autoritativa sea Config Server. Iniciar la aplicación con perfil dev y comprobar puertos `8082` y `8083`.
+
+## 4. Circuit Breaker Resilience4j
+
+En el `pom.xml` de producto conservar Web, Data JPA, Validation, MySQL, Eureka, Lombok, pruebas y añadir Config, OpenFeign, Actuator y Resilience4j. Administrar Spring Cloud mediante el BOM. Dependencias nuevas:
+
+```xml
+<dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-openfeign</artifactId></dependency>
+<dependency><groupId>org.springframework.cloud</groupId><artifactId>spring-cloud-starter-config</artifactId></dependency>
+<dependency><groupId>io.github.resilience4j</groupId><artifactId>resilience4j-spring-boot3</artifactId></dependency>
+<dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-actuator</artifactId></dependency>
+```
+
+Habilitar Feign con `@EnableFeignClients` en la aplicación de producto; mantener el `CategoriaClient` como cliente Feign de `categoria-service`, con método `CategoriaDTO obtenerCategoria(Long id)`. En producto, el DTO debe incluir `id`, `nombre` (y `estado` si el modelo del laboratorio lo requiere). Implementación completa de la capa tolerante a fallos:
+
+```java
+package com.tecsup.services;
+
+import com.tecsup.client.CategoriaClient;
+import com.tecsup.dto.CategoriaDTO;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
+import io.github.resilience4j.bulkhead.annotation.Bulkhead;
+import org.springframework.stereotype.Service;
+
+@Service
+public class CategoriaCircuitService {
+    private final CategoriaClient categoriaClient;
+    public CategoriaCircuitService(CategoriaClient categoriaClient) {
+        this.categoriaClient = categoriaClient;
+    }
+
+    @Bulkhead(name = "categoriaBulkhead", fallbackMethod = "categoriaFallback")
+    @Retry(name = "categoriaRetry", fallbackMethod = "categoriaFallback")
+    @CircuitBreaker(name = "categoriaService", fallbackMethod = "categoriaFallback")
+    public CategoriaDTO obtenerCategoria(Long id) {
+        System.out.println("Llamando a categoria-service...");
+        return categoriaClient.obtenerCategoria(id);
+    }
+
+    public CategoriaDTO categoriaFallback(Long id, Exception ex) {
+        System.out.println("Fallback ejecutado: " + ex.getMessage());
+        CategoriaDTO dto = new CategoriaDTO();
+        dto.setId(id);
+        dto.setNombre("Categoría temporal no disponible");
+        return dto;
+    }
+}
+```
+
+Las anotaciones están apiladas para demostrar los tres patrones de la práctica. Para aislar y medir un patrón, desactivar temporalmente los otros dos o usar métodos separados: el orden de aspectos influye en cuántas veces se reintenta y cuál fallback se invoca. Todos los fallback deben tener los mismos parámetros del método original más una excepción compatible (`Exception` sirve como tipo general).
+
+`ProductoService` debe consultar esta clase en cada operación que arma el objeto de respuesta, manteniendo la persistencia existente:
+
+```java
+@Service
+public class ProductoService {
+    private final ProductoRepository repo;
+    private final CategoriaCircuitService categoriaCircuitService;
+    public ProductoService(ProductoRepository repo, CategoriaCircuitService service) {
+        this.repo = repo; this.categoriaCircuitService = service;
+    }
+    private Producto completar(Producto p) {
+        if (p != null) p.setCategoria(categoriaCircuitService.obtenerCategoria(p.getCategoriaId()));
+        return p;
+    }
+    public List<Producto> listar() { return repo.findAll().stream().map(this::completar).toList(); }
+    public Producto guardar(Producto p) { return completar(repo.save(p)); }
+    public Producto obtener(Long id) { return completar(repo.findById(id).orElse(null)); }
+    public Producto actualizar(Long id, Producto entrada) {
+        return repo.findById(id).map(p -> {
+            p.setNombre(entrada.getNombre()); p.setPrecio(entrada.getPrecio());
+            p.setStock(entrada.getStock()); p.setCategoriaId(entrada.getCategoriaId());
+            return completar(repo.save(p));
+        }).orElse(null);
+    }
+    public void eliminar(Long id) { repo.deleteById(id); }
+}
+```
+
+Configurar producto en `producto-service.yml`: el Circuit Breaker `categoriaService` tiene ventana 5, mínimo 3 llamadas, umbral 50%, transición abierta tras 10 segundos e indicador de salud. La configuración `categoriaRetry` hace 3 intentos con 2 segundos entre ellos. `categoriaBulkhead` permite 2 llamadas concurrentes y espera hasta 1 segundo. El cliente local de producto requiere:
+
+```yaml
+spring:
+  application:
+    name: producto-service
+  profiles:
+    active: dev
+  config:
+    import: optional:configserver:http://localhost:8888
+```
+
+El registro Eureka y toda configuración Resilience4j quedan en el remoto común `producto-service.yml`, evitando duplicados locales. Ejecutar Config Server, Eureka (`8761`), categoría y producto. Consultar `http://localhost:8083/api/productos`: con datos semilla válidos debe incluir el nombre real de categoría, por ejemplo `Tecnología`. Consola esperada: `Llamando a categoria-service...` y consultas Hibernate. Detener categoría y repetir la petición: tras los intentos de Retry (si está habilitado) o al abrir Circuit Breaker, debe retornar categoría con nombre `Categoría temporal no disponible`, no un error HTTP por conexión. En consola aparece `Fallback ejecutado` y el error de conexión rechazado.
+
+### Actividad 3 cliente → pedido y pedido → producto
+
+En `cliente-service`, implementar un servicio `PedidoCircuitService` equivalente al ejemplo que sigue, adaptando `PedidoClient` y `PedidoDTO` al contrato real de esos proyectos:
+
+```java
+@Service
+public class PedidoCircuitService {
+  private final PedidoClient client;
+  public PedidoCircuitService(PedidoClient client) { this.client = client; }
+  @CircuitBreaker(name="pedidoService", fallbackMethod="pedidoFallback")
+  public PedidoDTO obtenerPedido(Long id) { return client.obtenerPedido(id); }
+  public PedidoDTO pedidoFallback(Long id, Exception ex) {
+    PedidoDTO dto = new PedidoDTO(); dto.setId(id);
+    dto.setEstado("Pedido temporalmente no disponible"); return dto;
+  }
+}
+```
+
+En `pedido-service`, implementar `ProductoCircuitService`:
+
+```java
+@Service
+public class ProductoCircuitService {
+  private final ProductoClient client;
+  public ProductoCircuitService(ProductoClient client) { this.client = client; }
+  @CircuitBreaker(name="productoService", fallbackMethod="productoFallback")
+  public ProductoDTO obtenerProducto(Long id) { return client.obtenerProducto(id); }
+  public ProductoDTO productoFallback(Long id, Exception ex) {
+    ProductoDTO dto = new ProductoDTO(); dto.setId(id);
+    dto.setNombre("Producto temporal no disponible"); return dto;
+  }
+}
+```
+
+Las clases DTO/client deben coincidir con las operaciones existentes. Añadir OpenFeign, Eureka Client, Config, Actuator y `resilience4j-spring-boot3` a los proyectos que usen esos patrones; activar `@EnableFeignClients`. Las propiedades `pedidoService` (cliente) y `productoService` (pedido) se encuentran en los YAML comunes correspondientes. Para evidencia: tomar respuesta satisfactoria del endpoint que agrega el servicio relacionado, detener únicamente el servicio destino (pedido o producto), repetir la misma petición, capturar JSON con el valor de fallback y consola con transición/llamada fallida. Volver a iniciar destino, esperar ventana de espera y demostrar recuperación.
+
+## 5. Retry
+
+`CategoriaCircuitService.obtenerCategoria` ya incluye `@Retry(name="categoriaRetry", fallbackMethod="categoriaFallback")` y `@CircuitBreaker`. La configuración `resilience4j.retry.instances.categoriaRetry` está en `producto-service.yml`. Con categoría activo, `GET http://localhost:8083/api/productos` devuelve la categoría normal. Al detener categoría, la consola registra llamadas repetidas (máximo 3, 2 segundos entre intentos) y luego `Fallback ejecutado`; la respuesta HTTP sigue siendo exitosa si la lógica del controlador devuelve la lista, con la categoría temporal. Debido a la anotación de Circuit Breaker y su estado, si ya está OPEN el Retry no necesariamente hará tres intentos; reiniciar producto o esperar los 10 segundos en estado abierto antes de una demostración limpia.
+
+## 6. Bulkhead
+
+`CategoriaCircuitService` lleva `@Bulkhead(name="categoriaBulkhead", fallbackMethod="categoriaFallback")`. La capacidad es de dos llamadas simultáneas, con espera máxima de un segundo. Para simular lentitud, en el controlador real de categoría cambiar el GET por:
+
+```java
+@GetMapping("/{id}")
+public ResponseEntity<?> obtener(@PathVariable Long id) throws InterruptedException {
+    Thread.sleep(10_000);
+    Categoria c = service.obtener(id);
+    if (c == null) return ResponseEntity.notFound().build();
+    return ResponseEntity.ok(c);
+}
+```
+
+Iniciar Config Server, Eureka, categoría y producto. Abrir varias solicitudes concurrentes a `http://localhost:8083/api/productos` (por ejemplo, múltiples pestañas o `curl`/Postman en paralelo). Las dos llamadas que toman los espacios del Bulkhead quedan ocupadas hasta que categoría responde; las adicionales exceden el límite/espera y reciben fallback. No significa que las primeras solicitudes reciban respuesta instantánea: con un GET categoría de 10 segundos pueden tardar ese tiempo. Capturar hora/inicio, respuestas de solicitudes concurrentes y mensajes fallback en consola.
+
+## 7. Actividad final: Retry cliente y Bulkhead producto
+
+La llamada al cliente es una operación remota de solo lectura: en el servicio que consulta cliente, decorar el método con `@Retry(name="clienteRetry", fallbackMethod="clienteFallback")`. Ejemplo completo, suponiendo cliente Feign y `ClienteDTO` con `id` y `nombre`:
+
+```java
+@Service
+public class ClienteRetryService {
+  private final ClienteClient client;
+  public ClienteRetryService(ClienteClient client) { this.client = client; }
+  @Retry(name="clienteRetry", fallbackMethod="clienteFallback")
+  public ClienteDTO obtenerCliente(Long id) { return client.obtenerCliente(id); }
+  public ClienteDTO clienteFallback(Long id, Exception ex) {
+    System.out.println("Fallback cliente tras reintentos: " + ex.getMessage());
+    ClienteDTO dto = new ClienteDTO(); dto.setId(id);
+    dto.setNombre("Cliente temporalmente no disponible"); return dto;
+  }
+}
+```
+
+En el servicio que consulta producto desde pedidos, limitar concurrencia con Bulkhead:
+
+```java
+@Service
+public class ProductoBulkheadService {
+  private final ProductoClient client;
+  public ProductoBulkheadService(ProductoClient client) { this.client = client; }
+  @Bulkhead(name="pedidoProductoBulkhead", fallbackMethod="productoFallback")
+  public ProductoDTO obtenerProducto(Long id) { return client.obtenerProducto(id); }
+  public ProductoDTO productoFallback(Long id, Exception ex) {
+    System.out.println("Fallback bulkhead producto: " + ex.getMessage());
+    ProductoDTO dto = new ProductoDTO(); dto.setId(id);
+    dto.setNombre("Producto temporalmente no disponible"); return dto;
+  }
+}
+```
+
+La guía asume que `GET /api/pedidos` arma los pedidos y enriquece sus elementos con `ClienteRetryService` y `ProductoBulkheadService`; reemplazar los accesores/setters de ejemplo por los nombres concretos de los DTO del proyecto. No ejecutar una operación de escritura remota dentro de Retry sin idempotencia, porque un reintento puede duplicar efectos.
+
+Añadir a la configuración común de `pedido-service.yml` las instancias de resiliencia si pedido realiza ambas llamadas; si cliente consulta pedido, mantener `pedidoRetry` en `cliente-service.yml`:
+
+```yaml
+resilience4j:
+  retry:
+    instances:
+      clienteRetry:
+        maxAttempts: 3
+        waitDuration: 1s
+  bulkhead:
+    instances:
+      pedidoProductoBulkhead:
+        maxConcurrentCalls: 2
+        maxWaitDuration: 1s
+```
+
+En el YAML, `clienteRetry` debe vivir en el consumidor de cliente (normalmente `pedido-service` si `GET /api/pedidos` lo consulta); `pedidoProductoBulkhead` vive también en pedido si esa es la llamada protegida. No confundir esta actividad final con las relaciones de la Actividad 3: el patrón se configura siempre en el servicio consumidor.
+
+Para simular 5 segundos en `cliente-service`, retrasar el GET que usa `ClienteClient`:
+
+```java
+@GetMapping("/{id}")
+public ResponseEntity<Cliente> obtener(@PathVariable Long id) throws InterruptedException {
+    Thread.sleep(5_000);
+    Cliente c = service.obtener(id);
+    return c == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(c);
+}
+```
+
+Para simular 10 segundos en `producto-service`, retrasar el endpoint de producto consultado por pedido con el mismo patrón y `Thread.sleep(10_000)`. No aplicar el retraso a todos los endpoints si solo se requiere demostrar el GET remoto.
+
+Verificación en secuencia: iniciar Config Server, Eureka y los cuatro servicios; confirmar `GET /api/pedidos` normal; paralelizar varias consultas al endpoint para ocupar los dos espacios de Bulkhead; comprobar que excedentes reciben el producto fallback. Para Retry, detener brevemente cliente o dejar que el tiempo de respuesta de cinco segundos supere el timeout del cliente HTTP, observar hasta tres intentos y fallback, y verificar que el pedido se devuelve. Ajustar timeout de Feign/HTTP por debajo de 5 segundos solo para la demostración de fallo; si es mayor, la demora de 5 s simplemente se devuelve correctamente y Retry no se activa. Guardar capturas antes, durante y después: JSON HTTP antes de fallar, consola con llamadas/reintentos o fallback durante la falla, respuesta HTTP `/api/pedidos` mientras hay degradación, y respuesta normal tras recuperar el proveedor.
+
+Retry repite una llamada que falló y ayuda ante errores transitorios; aumenta latencia y carga, y conviene limitarlo a operaciones idempotentes, con espera y timeout. Bulkhead limita cuántas llamadas simultáneas consumen recursos; aísla saturación y devuelve fallback/rechazo a exceso de concurrencia, pero no vuelve exitoso por sí solo un servicio caído. Conviene Bulkhead cuando un destino lento puede ocupar hilos/conexiones; pueden combinarse con límites, timeouts y Circuit Breaker.
+
+## Evidencias a capturar
+
+1. Config Server iniciado y consultas del navegador a `/categoria-service/default`, `/producto-service/default`, y versiones `/dev` y `/prod` mostrando puertos y bases esperadas.
+2. `GET /api/productos` con ambos servicios activos: JSON con categoría real y consola sin fallback.
+3. Categoría detenida: JSON con `Categoría temporal no disponible`, consola con error de conexión y mensaje de fallback; incluir la secuencia de reintentos.
+4. Categoría con demora de 10 s y varias peticiones concurrentes: indicar cuáles esperaron y cuáles agotaron capacidad; mostrar respuesta y consola.
+5. Actividad final: `/api/pedidos` normal, durante demora/falla del cliente y producto, y recuperación; capturar consola que identifique Retry y rechazo/fallback Bulkhead.
+
+Las capturas son evidencia que debe tomarse al ejecutar en el entorno con bases de datos, Eureka y proyectos de negocio; no se sustituyen por imágenes inventadas. Registrar también perfil activo y servicio detenido para que el resultado sea reproducible.
+
+## Cinco conclusiones
+
+1. Config Server centraliza parámetros por aplicación y perfil y evita mantener copias divergentes de puertos y datasources en cada servicio.
+2. `default`, `dev` y `prod` se combinan de forma predecible cuando cada archivo conserva el nombre `<application>-<profile>.yml`; las credenciales deben inyectarse por entorno y no versionarse.
+3. Circuit Breaker limita llamadas repetidas a un proveedor que ya falla y permite entregar una respuesta degradada mediante fallback; el estado abierto y su ventana deben considerarse al interpretar pruebas sucesivas.
+4. Retry es adecuado para fallos transitorios e invocaciones idempotentes, mientras Bulkhead protege capacidad ante concurrencia o lentitud; las pruebas muestran comportamientos distintos aunque puedan complementarse.
+5. Los patrones de resiliencia requieren timeouts, límites de concurrencia, logs y pruebas con el proveedor realmente detenido o retrasado; sin esas evidencias no se puede distinguir un fallback real de una respuesta normal.
