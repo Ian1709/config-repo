@@ -1,0 +1,7 @@
+server:
+  port: 9094
+spring:
+  datasource:
+    url: jdbc:mysql://${DB_HOST:servidor}:3306/bd_pedido_prod
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
