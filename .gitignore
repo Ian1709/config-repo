@@ -1,0 +1,9 @@
+target/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+*.log
+### Keep local overrides and credentials out of the config repository
+application-local.yml
+*-local.yml
