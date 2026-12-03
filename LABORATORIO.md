@@ -182,7 +182,7 @@ El registro Eureka y toda configuración Resilience4j quedan en el remoto común
 
 ### Actividad 3 cliente → pedido y pedido → producto
 
-En `cliente-service` del proyecto Lab 12 están implementados `PedidoClient`, `PedidoCircuitService` y el endpoint `GET /api/clientes/{id}/pedidos`. El Circuit Breaker consulta los pedidos y filtra por cliente; su fallback devuelve una lista vacía. Probar `http://localhost:8084/api/clientes/1/pedidos` con pedido-service encendido y apagado. La implementación sigue este contrato:
+En `cliente-service` del proyecto Lab 12 están implementados `PedidoClient`, `PedidoCircuitService` y el endpoint `GET /api/clientes/{id}/pedidos`. El Circuit Breaker consulta los pedidos y filtra por cliente; su fallback devuelve una lista vacía. Probar `http://localhost:8084/api/clientes/1/pedidos` con pedido-service encendido y apagado. Las implementaciones completas están en `cliente-service/src/main/java/com/tecsup/client/PedidoClient.java` y `cliente-service/src/main/java/com/tecsup/service/PedidoCircuitService.java`; el método protegido es:
 
 ```java
 @Service
@@ -190,10 +190,12 @@ public class PedidoCircuitService {
   private final PedidoClient client;
   public PedidoCircuitService(PedidoClient client) { this.client = client; }
   @CircuitBreaker(name="pedidoService", fallbackMethod="pedidoFallback")
-  public PedidoDTO obtenerPedido(Long id) { return client.obtenerPedido(id); }
-  public PedidoDTO pedidoFallback(Long id, Exception ex) {
-    PedidoDTO dto = new PedidoDTO(); dto.setId(id);
-    dto.setEstado("Pedido temporalmente no disponible"); return dto;
+  public List<PedidoDTO> listarPedidos(Long clienteId) {
+    return client.listar().stream().filter(p -> clienteId.equals(p.clienteId())).toList();
+  }
+  public List<PedidoDTO> pedidoFallback(Long clienteId, Exception ex) {
+    System.out.println("Fallback pedido: " + ex.getMessage());
+    return List.of();
   }
 }
 ```
@@ -202,14 +204,14 @@ En `pedido-service`, la consulta a producto está implementada en `ProductoBulkh
 
 ```java
 @Service
-public class ProductoCircuitService {
+public class ProductoBulkheadService {
   private final ProductoClient client;
-  public ProductoCircuitService(ProductoClient client) { this.client = client; }
+  public ProductoBulkheadService(ProductoClient client) { this.client = client; }
+  @Bulkhead(name="pedidoProductoBulkhead", fallbackMethod="productoFallback")
   @CircuitBreaker(name="productoService", fallbackMethod="productoFallback")
-  public ProductoDTO obtenerProducto(Long id) { return client.obtenerProducto(id); }
+  public ProductoDTO obtener(Long id) { return client.obtener(id); }
   public ProductoDTO productoFallback(Long id, Exception ex) {
-    ProductoDTO dto = new ProductoDTO(); dto.setId(id);
-    dto.setNombre("Producto temporal no disponible"); return dto;
+    return new ProductoDTO(id, "Producto temporalmente no disponible", null, null, null);
   }
 }
 ```
@@ -222,15 +224,13 @@ En Lab 12 ya se agregaron las dependencias, `@EnableFeignClients` y DTOs/Feign c
 
 ## 6. Bulkhead
 
-`CategoriaCircuitService` lleva `@Bulkhead(name="categoriaBulkhead", fallbackMethod="categoriaFallback")`. La capacidad es de dos llamadas simultáneas, con espera máxima de un segundo. Para simular lentitud, en el controlador real de categoría cambiar el GET por:
+`CategoriaCircuitService` lleva `@Bulkhead(name="categoriaBulkhead", fallbackMethod="categoriaFallback")`. La capacidad es de dos llamadas simultáneas, con espera máxima de un segundo. Ya está implementado un retraso de 10 segundos en el GET por id de `categoria-service/src/main/java/com/tecsup/controller/CategoriaController.java`:
 
 ```java
 @GetMapping("/{id}")
-public ResponseEntity<?> obtener(@PathVariable Long id) throws InterruptedException {
+public Categoria obtener(@PathVariable("id") Long id) throws InterruptedException {
     Thread.sleep(10_000);
-    Categoria c = service.obtener(id);
-    if (c == null) return ResponseEntity.notFound().build();
-    return ResponseEntity.ok(c);
+    return buscar(id);
 }
 ```
 
@@ -246,11 +246,10 @@ public class ClienteRetryService {
   private final ClienteClient client;
   public ClienteRetryService(ClienteClient client) { this.client = client; }
   @Retry(name="clienteRetry", fallbackMethod="clienteFallback")
-  public ClienteDTO obtenerCliente(Long id) { return client.obtenerCliente(id); }
+  public ClienteDTO obtener(Long id) { return client.obtener(id); }
   public ClienteDTO clienteFallback(Long id, Exception ex) {
     System.out.println("Fallback cliente tras reintentos: " + ex.getMessage());
-    ClienteDTO dto = new ClienteDTO(); dto.setId(id);
-    dto.setNombre("Cliente temporalmente no disponible"); return dto;
+    return new ClienteDTO(id, "Cliente temporalmente no disponible", null, null, null, null);
   }
 }
 ```
@@ -263,26 +262,34 @@ public class ProductoBulkheadService {
   private final ProductoClient client;
   public ProductoBulkheadService(ProductoClient client) { this.client = client; }
   @Bulkhead(name="pedidoProductoBulkhead", fallbackMethod="productoFallback")
-  public ProductoDTO obtenerProducto(Long id) { return client.obtenerProducto(id); }
+  @CircuitBreaker(name="productoService", fallbackMethod="productoFallback")
+  public ProductoDTO obtener(Long id) { return client.obtener(id); }
   public ProductoDTO productoFallback(Long id, Exception ex) {
     System.out.println("Fallback bulkhead producto: " + ex.getMessage());
-    ProductoDTO dto = new ProductoDTO(); dto.setId(id);
-    dto.setNombre("Producto temporalmente no disponible"); return dto;
+    return new ProductoDTO(id, "Producto temporalmente no disponible", null, null, null);
   }
 }
 ```
 
 `GET /api/pedidos` arma los pedidos y enriquece sus elementos con `ClienteRetryService` y `ProductoBulkheadService`. Retry se aplica a consultas idempotentes; no se debe reutilizar sin idempotencia en operaciones remotas de escritura porque puede duplicar efectos.
 
-Añadir a la configuración común de `pedido-service.yml` las instancias de resiliencia si pedido realiza ambas llamadas; si cliente consulta pedido, mantener `pedidoRetry` en `cliente-service.yml`:
+La configuración que ya está en `pedido-service.yml` es:
 
 ```yaml
 resilience4j:
+  circuitbreaker:
+    instances:
+      productoService:
+        registerHealthIndicator: true
+        slidingWindowSize: 5
+        minimumNumberOfCalls: 3
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
   retry:
     instances:
       clienteRetry:
         maxAttempts: 3
-        waitDuration: 1s
+        waitDuration: 2s
   bulkhead:
     instances:
       pedidoProductoBulkhead:
@@ -290,9 +297,9 @@ resilience4j:
         maxWaitDuration: 1s
 ```
 
-En el YAML, `clienteRetry` debe vivir en el consumidor de cliente (normalmente `pedido-service` si `GET /api/pedidos` lo consulta); `pedidoProductoBulkhead` vive también en pedido si esa es la llamada protegida. No confundir esta actividad final con las relaciones de la Actividad 3: el patrón se configura siempre en el servicio consumidor.
+Los timeouts Feign de cliente y producto también están en el YAML remoto de pedido: lectura de cliente 3 segundos (para que su demora de 5 s active Retry) y lectura de producto 15 segundos (para permitir observar la demora de 10 s).
 
-Para simular 5 segundos en `cliente-service`, retrasar el GET que usa `ClienteClient`:
+Ya está aplicado un retraso de 5 segundos en `cliente-service/src/main/java/com/tecsup/controller/ClienteController.java`, en el GET por id que usa `ClienteClient`:
 
 ```java
 @GetMapping("/{id}")
@@ -303,9 +310,9 @@ public ResponseEntity<Cliente> obtener(@PathVariable Long id) throws Interrupted
 }
 ```
 
-Para simular 10 segundos en `producto-service`, retrasar el endpoint de producto consultado por pedido con el mismo patrón y `Thread.sleep(10_000)`. No aplicar el retraso a todos los endpoints si solo se requiere demostrar el GET remoto.
+Ya está aplicado `Thread.sleep(10_000)` en el GET por id de `producto-service/src/main/java/com/tecsup/controller/ProductoController.java`, que es la ruta usada por pedido-service. El listado de productos no duerme por sí mismo; las llamadas remotas de pedido a producto usan el endpoint por id.
 
-Verificación en secuencia: iniciar Config Server, Eureka y los cuatro servicios; confirmar `GET /api/pedidos` normal; paralelizar varias consultas al endpoint para ocupar los dos espacios de Bulkhead; comprobar que excedentes reciben el producto fallback. Para Retry, detener brevemente cliente o dejar que el tiempo de respuesta de cinco segundos supere el timeout del cliente HTTP, observar hasta tres intentos y fallback, y verificar que el pedido se devuelve. Ajustar timeout de Feign/HTTP por debajo de 5 segundos solo para la demostración de fallo; si es mayor, la demora de 5 s simplemente se devuelve correctamente y Retry no se activa. Guardar capturas antes, durante y después: JSON HTTP antes de fallar, consola con llamadas/reintentos o fallback durante la falla, respuesta HTTP `/api/pedidos` mientras hay degradación, y respuesta normal tras recuperar el proveedor.
+Verificación en secuencia: iniciar Config Server, Eureka y los cuatro servicios; confirmar `GET /api/pedidos` normal; paralelizar varias consultas al endpoint para ocupar los dos espacios de Bulkhead; comprobar que excedentes reciben el producto fallback. Para Retry, el timeout remoto de cliente ya está en 3 segundos y la demora en 5; observar hasta tres intentos y fallback, y verificar que el pedido se devuelve con cliente temporal. Guardar capturas antes, durante y después: JSON HTTP normal, consola con llamadas/reintentos o fallback, respuesta `/api/pedidos` degradada y respuesta recuperada tras reiniciar el proveedor.
 
 Retry repite una llamada que falló y ayuda ante errores transitorios; aumenta latencia y carga, y conviene limitarlo a operaciones idempotentes, con espera y timeout. Bulkhead limita cuántas llamadas simultáneas consumen recursos; aísla saturación y devuelve fallback/rechazo a exceso de concurrencia, pero no vuelve exitoso por sí solo un servicio caído. Conviene Bulkhead cuando un destino lento puede ocupar hilos/conexiones; pueden combinarse con límites, timeouts y Circuit Breaker.
 
