@@ -59,7 +59,7 @@ Para `producto-service`, cambiar el nombre a `producto-service`. Consultar `http
 
 ### Actividad 1 cliente y pedido
 
-`cliente-service.yml`, `cliente-service-dev.yml`, `cliente-service-prod.yml`, `pedido-service.yml`, `pedido-service-dev.yml` y `pedido-service-prod.yml` implementan la configuración análoga. Nombres de base de datos: `bd_cliente_dev/prod` y `bd_pedido_dev/prod`. Puertos elegidos por consistencia con los servicios dados: cliente `8081` / `9091`, pedido `8084` / `9094`. El laboratorio no especifica esos cuatro valores, por eso se dejan documentados como decisión de estructura. En sus POM agregar el starter de Config; sus `application.yml` locales deben usar `spring.application.name` igual al nombre de archivo y `spring.config.import: optional:configserver:http://localhost:8888`.
+`cliente-service.yml`, `cliente-service-dev.yml`, `cliente-service-prod.yml`, `pedido-service.yml`, `pedido-service-dev.yml` y `pedido-service-prod.yml` implementan la configuración análoga. Nombres de base de datos: `bd_cliente_dev/prod` y `bd_pedido_dev/prod`. Para que coincidan con `C:\Users\iansh\lab12_Desarrollo_Aplicaciones_Web`, los puertos son categoría `8082`/`9092`, producto `8083`/`9093`, cliente `8084`/`9094` y pedido `8085`/`9095`. Los cuatro POM tienen Config Client; sus `application.yml` locales usan el nombre de aplicación, perfil `dev` e import `optional:configserver:http://localhost:8888`.
 
 ## 3. Perfiles dev, prod y default
 
@@ -166,7 +166,7 @@ public class ProductoService {
 }
 ```
 
-Configurar producto en `producto-service.yml`: el Circuit Breaker `categoriaService` tiene ventana 5, mínimo 3 llamadas, umbral 50%, transición abierta tras 10 segundos e indicador de salud. La configuración `categoriaRetry` hace 3 intentos con 2 segundos entre ellos. `categoriaBulkhead` permite 2 llamadas concurrentes y espera hasta 1 segundo. El cliente local de producto requiere:
+Configurar producto en `producto-service.yml`: el Circuit Breaker `categoriaService` tiene ventana 5, mínimo 3 llamadas, umbral 50%, transición abierta tras 10 segundos e indicador de salud. La configuración `categoriaRetry` hace 3 intentos con 2 segundos entre ellos. `categoriaBulkhead` permite 2 llamadas concurrentes y espera hasta 1 segundo. En el proyecto Lab 12 producto, pedido y cliente incluyen `resilience4j-spring-boot3`, `spring-boot-starter-aop` y Config Client; el BOM `resilience4j-bom` controla la versión. Cliente incluye OpenFeign para la demostración cliente → pedido. Los `application.yml` locales requieren:
 
 ```yaml
 spring:
@@ -182,7 +182,7 @@ El registro Eureka y toda configuración Resilience4j quedan en el remoto común
 
 ### Actividad 3 cliente → pedido y pedido → producto
 
-En `cliente-service`, implementar un servicio `PedidoCircuitService` equivalente al ejemplo que sigue, adaptando `PedidoClient` y `PedidoDTO` al contrato real de esos proyectos:
+En `cliente-service` del proyecto Lab 12 están implementados `PedidoClient`, `PedidoCircuitService` y el endpoint `GET /api/clientes/{id}/pedidos`. El Circuit Breaker consulta los pedidos y filtra por cliente; su fallback devuelve una lista vacía. Probar `http://localhost:8084/api/clientes/1/pedidos` con pedido-service encendido y apagado. La implementación sigue este contrato:
 
 ```java
 @Service
@@ -198,7 +198,7 @@ public class PedidoCircuitService {
 }
 ```
 
-En `pedido-service`, implementar `ProductoCircuitService`:
+En `pedido-service`, la consulta a producto está implementada en `ProductoBulkheadService` con Circuit Breaker y Bulkhead, y se invoca al listar pedidos. El fallback construye un `ProductoDTO` temporal. Para la relación de Actividad 3 se activa `productoService`; la actividad final añade el límite `pedidoProductoBulkhead`.
 
 ```java
 @Service
@@ -214,7 +214,7 @@ public class ProductoCircuitService {
 }
 ```
 
-Las clases DTO/client deben coincidir con las operaciones existentes. Añadir OpenFeign, Eureka Client, Config, Actuator y `resilience4j-spring-boot3` a los proyectos que usen esos patrones; activar `@EnableFeignClients`. Las propiedades `pedidoService` (cliente) y `productoService` (pedido) se encuentran en los YAML comunes correspondientes. Para evidencia: tomar respuesta satisfactoria del endpoint que agrega el servicio relacionado, detener únicamente el servicio destino (pedido o producto), repetir la misma petición, capturar JSON con el valor de fallback y consola con transición/llamada fallida. Volver a iniciar destino, esperar ventana de espera y demostrar recuperación.
+En Lab 12 ya se agregaron las dependencias, `@EnableFeignClients` y DTOs/Feign compatibles. Las propiedades `pedidoService` (cliente) y `productoService` (pedido) están en los YAML comunes. Para evidencia, consultar `GET /api/clientes/1/pedidos`, detener pedido-service, repetir y capturar el array vacío y fallback en consola. Para pedido → producto, consultar `GET /api/pedidos`, detener producto-service y capturar la respuesta con el producto temporal. Reiniciar el destino, esperar la ventana de recuperación y volver a consultar.
 
 ## 5. Retry
 
@@ -238,7 +238,7 @@ Iniciar Config Server, Eureka, categoría y producto. Abrir varias solicitudes c
 
 ## 7. Actividad final: Retry cliente y Bulkhead producto
 
-La llamada al cliente es una operación remota de solo lectura: en el servicio que consulta cliente, decorar el método con `@Retry(name="clienteRetry", fallbackMethod="clienteFallback")`. Ejemplo completo, suponiendo cliente Feign y `ClienteDTO` con `id` y `nombre`:
+La llamada al cliente es una operación remota de solo lectura: en `pedido-service`, `ClienteRetryService.obtener` usa `@Retry(name="clienteRetry", fallbackMethod="clienteFallback")`. Este servicio se invoca al armar cada pedido devuelto por `GET /api/pedidos`. El DTO real es un record y su fallback lo construye con un nombre temporal.
 
 ```java
 @Service
@@ -255,7 +255,7 @@ public class ClienteRetryService {
 }
 ```
 
-En el servicio que consulta producto desde pedidos, limitar concurrencia con Bulkhead:
+En `pedido-service`, `ProductoBulkheadService.obtener` limita concurrencia con Bulkhead y también usa el Circuit Breaker de la actividad 3:
 
 ```java
 @Service
@@ -272,7 +272,7 @@ public class ProductoBulkheadService {
 }
 ```
 
-La guía asume que `GET /api/pedidos` arma los pedidos y enriquece sus elementos con `ClienteRetryService` y `ProductoBulkheadService`; reemplazar los accesores/setters de ejemplo por los nombres concretos de los DTO del proyecto. No ejecutar una operación de escritura remota dentro de Retry sin idempotencia, porque un reintento puede duplicar efectos.
+`GET /api/pedidos` arma los pedidos y enriquece sus elementos con `ClienteRetryService` y `ProductoBulkheadService`. Retry se aplica a consultas idempotentes; no se debe reutilizar sin idempotencia en operaciones remotas de escritura porque puede duplicar efectos.
 
 Añadir a la configuración común de `pedido-service.yml` las instancias de resiliencia si pedido realiza ambas llamadas; si cliente consulta pedido, mantener `pedidoRetry` en `cliente-service.yml`:
 
@@ -311,11 +311,11 @@ Retry repite una llamada que falló y ayuda ante errores transitorios; aumenta l
 
 ## Evidencias a capturar
 
-1. Config Server iniciado y consultas del navegador a `/categoria-service/default`, `/producto-service/default`, y versiones `/dev` y `/prod` mostrando puertos y bases esperadas.
+1. Config Server iniciado y consultas del navegador a `/categoria-service/default`, `/producto-service/default`, `/cliente-service/default`, `/pedido-service/default` y versiones `/dev` y `/prod`. En `/dev` deben aparecer los puertos 8082, 8083, 8084 y 8085, respectivamente.
 2. `GET /api/productos` con ambos servicios activos: JSON con categoría real y consola sin fallback.
 3. Categoría detenida: JSON con `Categoría temporal no disponible`, consola con error de conexión y mensaje de fallback; incluir la secuencia de reintentos.
 4. Categoría con demora de 10 s y varias peticiones concurrentes: indicar cuáles esperaron y cuáles agotaron capacidad; mostrar respuesta y consola.
-5. Actividad final: `/api/pedidos` normal, durante demora/falla del cliente y producto, y recuperación; capturar consola que identifique Retry y rechazo/fallback Bulkhead.
+5. Actividad final: `/api/pedidos` normal, durante demora/falla del cliente y producto, y recuperación; capturar consola que identifique Retry y rechazo/fallback Bulkhead. También mostrar `GET /api/clientes/1/pedidos` para la Actividad 3.
 
 Las capturas son evidencia que debe tomarse al ejecutar en el entorno con bases de datos, Eureka y proyectos de negocio; no se sustituyen por imágenes inventadas. Registrar también perfil activo y servicio detenido para que el resultado sea reproducible.
 

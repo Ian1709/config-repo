@@ -5,6 +5,16 @@ spring:
     hibernate:
       ddl-auto: update
     show-sql: true
+  cloud:
+    openfeign:
+      client:
+        config:
+          cliente-service:
+            connectTimeout: 1000
+            readTimeout: 3000
+          producto-service:
+            connectTimeout: 1000
+            readTimeout: 15000
 mensaje:
   texto: Configuración obtenida desde Config Server para Pedido Service
 eureka:
@@ -20,8 +30,13 @@ resilience4j:
         minimumNumberOfCalls: 3
         failureRateThreshold: 50
         waitDurationInOpenState: 10s
+  retry:
+    instances:
+      clienteRetry:
+        maxAttempts: 3
+        waitDuration: 2s
   bulkhead:
     instances:
-      productoBulkhead:
+      pedidoProductoBulkhead:
         maxConcurrentCalls: 2
         maxWaitDuration: 1s

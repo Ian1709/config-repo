@@ -20,8 +20,3 @@ resilience4j:
         minimumNumberOfCalls: 3
         failureRateThreshold: 50
         waitDurationInOpenState: 10s
-  retry:
-    instances:
-      pedidoRetry:
-        maxAttempts: 3
-        waitDuration: 2s

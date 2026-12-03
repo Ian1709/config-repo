@@ -2,6 +2,6 @@ server:
   port: 9092
 spring:
   datasource:
-    url: jdbc:mysql://${DB_HOST:servidor}:3306/bd_categoria_prod
+    url: jdbc:mysql://${DB_HOST:servidor}:3306/bd_categoria_prod?createDatabaseIfNotExist=true
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:}

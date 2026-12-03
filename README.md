@@ -11,3 +11,7 @@ Consulta [LABORATORIO.md](LABORATORIO.md) para pasos de importación y ejecució
 3. Consulta `http://localhost:8888/producto-service/dev` o `http://localhost:8888/categoria-service/default`.
 
 Los valores de producción usan `servidor` como host de base de datos de acuerdo con el enunciado. Sobrescribe `DB_HOST`, `DB_USERNAME` y `DB_PASSWORD` al desplegar. No guardes credenciales reales en el repositorio.
+
+## Proyecto local integrado
+
+Las configuraciones locales están preparadas para `C:\Users\iansh\lab12_Desarrollo_Aplicaciones_Web`: categoría (8082), producto (8083), cliente (8084), pedido (8085), Eureka (8761). Los cuatro microservicios tienen Config Client y perfil `dev`; los consumidores usan Feign y Resilience4j según el laboratorio. Ejecuta Maven desde la raíz de ese proyecto después de iniciar Config Server y Eureka. Los pasos y endpoints de evidencia están en [LABORATORIO.md](LABORATORIO.md).

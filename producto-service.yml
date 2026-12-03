@@ -5,6 +5,13 @@ spring:
     hibernate:
       ddl-auto: update
     show-sql: true
+  cloud:
+    openfeign:
+      client:
+        config:
+          categoria-service:
+            connectTimeout: 1000
+            readTimeout: 15000
 mensaje:
   texto: Configuración obtenida desde Config Server para Producto Service
 eureka:
