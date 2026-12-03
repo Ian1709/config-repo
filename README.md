@@ -15,3 +15,5 @@ Los valores de producción usan `servidor` como host de base de datos de acuerdo
 ## Proyecto local integrado
 
 Las configuraciones locales están preparadas para `C:\Users\iansh\lab12_Desarrollo_Aplicaciones_Web`: categoría (8082), producto (8083), cliente (8084), pedido (8085), Eureka (8761). Los cuatro microservicios tienen Config Client y perfil `dev`; los consumidores usan Feign y Resilience4j según el laboratorio. Ejecuta Maven desde la raíz de ese proyecto después de iniciar Config Server y Eureka. Los pasos y endpoints de evidencia están en [LABORATORIO.md](LABORATORIO.md).
+
+El proyecto incluye MySQL por Docker Compose (`docker compose up -d`). En las Run Configurations de los microservicios define `DB_USERNAME=root`, `DB_PASSWORD` igual al valor local de `MYSQL_ROOT_PASSWORD` y `EUREKA_URL=http://localhost:8761/eureka`; no copies la contraseña al repositorio.

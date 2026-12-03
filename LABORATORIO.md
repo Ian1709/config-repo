@@ -180,6 +180,10 @@ spring:
 
 El registro Eureka y toda configuración Resilience4j quedan en el remoto común `producto-service.yml`, evitando duplicados locales. Ejecutar Config Server, Eureka (`8761`), categoría y producto. Consultar `http://localhost:8083/api/productos`: con datos semilla válidos debe incluir el nombre real de categoría, por ejemplo `Tecnología`. Consola esperada: `Llamando a categoria-service...` y consultas Hibernate. Detener categoría y repetir la petición: tras los intentos de Retry (si está habilitado) o al abrir Circuit Breaker, debe retornar categoría con nombre `Categoría temporal no disponible`, no un error HTTP por conexión. En consola aparece `Fallback ejecutado` y el error de conexión rechazado.
 
+### Preparar MySQL y variables locales
+
+El proyecto Lab 12 incluye `docker-compose.yml` con MySQL 8.4. Desde la raíz de `C:\Users\iansh\lab12_Desarrollo_Aplicaciones_Web`, ejecutar `docker compose up -d` y esperar que el contenedor `lab12-mysql` esté healthy. En cada Run Configuration de categoría, producto, cliente y pedido, definir `DB_USERNAME=root`, `DB_PASSWORD` con el mismo valor de `MYSQL_ROOT_PASSWORD` del `docker-compose.yml`, y `EUREKA_URL=http://localhost:8761/eureka`. No copiar la clave a Git; los YAML remotos la leen desde el entorno. Los nombres de base se crean automáticamente por `createDatabaseIfNotExist=true`.
+
 ### Actividad 3 cliente → pedido y pedido → producto
 
 En `cliente-service` del proyecto Lab 12 están implementados `PedidoClient`, `PedidoCircuitService` y el endpoint `GET /api/clientes/{id}/pedidos`. El Circuit Breaker consulta los pedidos y filtra por cliente; su fallback devuelve una lista vacía. Probar `http://localhost:8084/api/clientes/1/pedidos` con pedido-service encendido y apagado. Las implementaciones completas están en `cliente-service/src/main/java/com/tecsup/client/PedidoClient.java` y `cliente-service/src/main/java/com/tecsup/service/PedidoCircuitService.java`; el método protegido es:
@@ -318,11 +322,13 @@ Retry repite una llamada que falló y ayuda ante errores transitorios; aumenta l
 
 ## Evidencias a capturar
 
-1. Config Server iniciado y consultas del navegador a `/categoria-service/default`, `/producto-service/default`, `/cliente-service/default`, `/pedido-service/default` y versiones `/dev` y `/prod`. En `/dev` deben aparecer los puertos 8082, 8083, 8084 y 8085, respectivamente.
-2. `GET /api/productos` con ambos servicios activos: JSON con categoría real y consola sin fallback.
-3. Categoría detenida: JSON con `Categoría temporal no disponible`, consola con error de conexión y mensaje de fallback; incluir la secuencia de reintentos.
-4. Categoría con demora de 10 s y varias peticiones concurrentes: indicar cuáles esperaron y cuáles agotaron capacidad; mostrar respuesta y consola.
-5. Actividad final: `/api/pedidos` normal, durante demora/falla del cliente y producto, y recuperación; capturar consola que identifique Retry y rechazo/fallback Bulkhead. También mostrar `GET /api/clientes/1/pedidos` para la Actividad 3.
+1. Docker Desktop mostrando `lab12-mysql` healthy; Eureka en `http://localhost:8761` mostrando servicios registrados; consola Config Server arrancada en puerto `8888`.
+2. Navegador con `/categoria-service/default`, `/producto-service/default`, `/cliente-service/default`, `/pedido-service/default` y perfiles `/dev` y `/prod`. En `/dev` deben aparecer puertos 8082, 8083, 8084 y 8085, respectivamente; en `/prod`, 9092 a 9095.
+3. `GET http://localhost:8083/api/productos` con categoría y producto activos: JSON con categoría real y consola sin fallback. Asegurarse de tener filas de producto y categoría relacionadas; si no hay datos, crear una categoría y producto con Postman antes de capturar.
+4. Circuit Breaker/Retry: mantener producto activo y detener categoría; repetir `GET /api/productos`. Capturar respuesta con `Categoría temporal no disponible` y consola con llamadas, error de conexión y fallback. Esperar o reiniciar producto para una secuencia limpia de tres intentos.
+5. Bulkhead de categoría: enviar al menos tres `GET /api/productos` en paralelo con Postman Runner o varias solicitudes. Capturar respuestas lentas/fallback y consola que muestre capacidad ocupada.
+6. Actividad 3 cliente → pedido: `GET http://localhost:8084/api/clientes/1/pedidos` primero con pedido activo y luego detenido; mostrar resultado normal y fallback (lista vacía) junto con consola.
+7. Actividad final: `GET http://localhost:8085/api/pedidos` normal y con Retry/Bulkhead activados. Para Retry, conservar el cliente activo con demora de cinco segundos y capturar los tres intentos y fallback temporal. Para Bulkhead, enviar varias peticiones concurrentes mientras producto tarda 10 segundos; capturar pedidos con producto temporal y consola. Reiniciar proveedores y capturar recuperación.
 
 Las capturas son evidencia que debe tomarse al ejecutar en el entorno con bases de datos, Eureka y proyectos de negocio; no se sustituyen por imágenes inventadas. Registrar también perfil activo y servicio detenido para que el resultado sea reproducible.
 
